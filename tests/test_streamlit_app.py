@@ -73,6 +73,37 @@ def test_app_chart_follows_the_sliders():
         assert row.y == pytest.approx(point.y)
 
 
+def test_app_shows_version_caption_under_title():
+    at = _run()
+    assert len(at.exception) == 0
+    assert [caption.value for caption in at.caption] == ["Spiral demo v1"]
+
+    heading, intro = at.markdown[0], at.markdown[1]
+    assert "Welcome to Streamlit" in heading.value
+    assert "docs.streamlit.io" in intro.value
+    assert "discuss.streamlit.io" in intro.value
+    assert "In the meantime" in intro.value
+
+    order = list(at.main)
+    positions = [
+        _index_of(order, heading),
+        _index_of(order, at.caption[0]),
+        _index_of(order, intro),
+        _index_of(order, at.slider[0]),
+    ]
+    assert positions == sorted(positions)
+    assert len(set(positions)) == len(positions)
+
+    assert "st.caption" not in at.code[0].value
+
+
+def _index_of(elements, target) -> int:
+    for index, element in enumerate(elements):
+        if element is target:
+            return index
+    raise AssertionError(f"element not found in render order: {target!r}")
+
+
 def _run() -> AppTest:
     return AppTest.from_file(str(APP), default_timeout=30).run()
 
