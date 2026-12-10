@@ -2,6 +2,7 @@ import pandas as pd
 import pytest
 
 from metrics import (
+    at_risk_services,
     change_failure_rate,
     deploy_frequency_per_day,
     filter_deploys,
@@ -129,3 +130,70 @@ def test_weekly_trend_of_nothing_is_an_empty_frame_with_columns():
     trend = weekly_trend(empty)
     assert trend.empty
     assert list(trend.columns) == ["week", "deploys", "change_failure_rate", "lead_time_hours"]
+
+
+AT_RISK_COLUMNS = ["service", "deploys", "failures", "change_failure_rate", "time_to_restore_hours"]
+
+
+def service_rows(service: str, total: int, failures: int, restore_hours: float | None = None) -> list[dict]:
+    """``total`` deploys for ``service``, the first ``failures`` of them failed."""
+    rows = []
+    for i in range(total):
+        deployed = pd.Timestamp("2026-11-02T10:00Z") + pd.Timedelta(hours=i)
+        row = {
+            "service": service,
+            "created_at": (deployed - pd.Timedelta(hours=1)).isoformat(),
+            "deployed_at": deployed.isoformat(),
+            "status": "failed" if i < failures else "success",
+        }
+        if i < failures and restore_hours is not None:
+            row["incident_resolved_at"] = (deployed + pd.Timedelta(hours=restore_hours * (i + 1))).isoformat()
+        rows.append(row)
+    return rows
+
+
+def test_at_risk_threshold_is_strictly_above_fifteen_percent():
+    deploys = make_deploys(service_rows("exact", 20, 3) + service_rows("above", 20, 4))
+    result = at_risk_services(deploys)
+    assert list(result.columns) == AT_RISK_COLUMNS
+    assert list(result["service"]) == ["above"]
+    assert result.loc[0, "deploys"] == 20
+    assert result.loc[0, "failures"] == 4
+    assert result.loc[0, "change_failure_rate"] == pytest.approx(0.2)
+
+
+def test_at_risk_ignores_services_with_too_few_deploys():
+    deploys = make_deploys(service_rows("tiny", 4, 4) + service_rows("five", 5, 1))
+    result = at_risk_services(deploys)
+    assert list(result["service"]) == ["five"]
+
+
+def test_at_risk_sorts_by_rate_then_failures_then_name():
+    deploys = make_deploys(
+        service_rows("b-half", 10, 5)
+        + service_rows("a-half", 10, 5)
+        + service_rows("big-half", 20, 10)
+        + service_rows("worst", 5, 4)
+        + service_rows("low", 10, 2)
+    )
+    result = at_risk_services(deploys)
+    assert list(result["service"]) == ["worst", "big-half", "a-half", "b-half", "low"]
+
+
+def test_at_risk_of_healthy_or_empty_input_is_an_empty_frame_with_columns():
+    healthy = make_deploys(service_rows("api", 20, 3) + service_rows("web", 10, 0))
+    for frame in (healthy, healthy.iloc[0:0]):
+        result = at_risk_services(frame)
+        assert result.empty
+        assert list(result.columns) == AT_RISK_COLUMNS
+
+
+def test_at_risk_time_to_restore_is_the_median_per_service():
+    deploys = make_deploys(service_rows("api", 10, 3, restore_hours=2.0) + service_rows("web", 10, 3))
+    result = at_risk_services(deploys).set_index("service")
+    # api incidents last 2h, 4h, 6h -> median 4h
+    assert result.loc["api", "time_to_restore_hours"] == pytest.approx(4.0)
+    assert result.loc["api", "time_to_restore_hours"] == pytest.approx(
+        time_to_restore_hours(deploys[deploys["service"] == "api"])
+    )
+    assert pd.isna(result.loc["web", "time_to_restore_hours"])

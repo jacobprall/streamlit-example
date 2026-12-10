@@ -7,6 +7,8 @@ from dataclasses import dataclass
 import pandas as pd
 
 FAILED_STATUSES = ("failed", "rolled_back")
+AT_RISK_THRESHOLD_PERCENT = 15
+AT_RISK_MIN_DEPLOYS = 5
 
 
 @dataclass(frozen=True)
@@ -101,3 +103,39 @@ def weekly_trend(deploys: pd.DataFrame) -> pd.DataFrame:
         lead_time_hours=("lead_hours", "median"),
     )
     return grouped.reset_index()[columns]
+
+
+def at_risk_services(
+    deploys: pd.DataFrame,
+    threshold_percent: float = AT_RISK_THRESHOLD_PERCENT,
+    min_deploys: int = AT_RISK_MIN_DEPLOYS,
+) -> pd.DataFrame:
+    """Services with at least ``min_deploys`` deploys and a change failure rate strictly above the threshold.
+
+    Sorted by change failure rate descending, then failures descending, then service name.
+    """
+    columns = ["service", "deploys", "failures", "change_failure_rate", "time_to_restore_hours"]
+    if deploys.empty:
+        return pd.DataFrame(columns=columns)
+    rows = []
+    for service, group in deploys.groupby("service"):
+        count = len(group)
+        failures = int(group["status"].isin(FAILED_STATUSES).sum())
+        if count < min_deploys or failures * 100 <= threshold_percent * count:
+            continue
+        rows.append(
+            {
+                "service": service,
+                "deploys": count,
+                "failures": failures,
+                "change_failure_rate": failures / count,
+                "time_to_restore_hours": time_to_restore_hours(group),
+            }
+        )
+    if not rows:
+        return pd.DataFrame(columns=columns)
+    result = pd.DataFrame(rows, columns=columns)
+    result = result.sort_values(
+        ["change_failure_rate", "failures", "service"], ascending=[False, False, True]
+    ).reset_index(drop=True)
+    return result[columns]

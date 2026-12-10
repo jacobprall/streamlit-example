@@ -1,6 +1,6 @@
 """Engineering Metrics: a DORA dashboard over a sample deploy history.
 
-This file only wires widgets to ``data.py`` and ``metrics.py``.
+This file only wires widgets to ``data.py``, ``metrics.py`` and ``export.py``.
 """
 
 import altair as alt
@@ -8,7 +8,16 @@ import pandas as pd
 import streamlit as st
 
 from data import load_deploys
-from metrics import Kpis, filter_deploys, kpi_summary, weekly_trend
+from export import deploys_to_csv, export_filename
+from metrics import (
+    AT_RISK_MIN_DEPLOYS,
+    AT_RISK_THRESHOLD_PERCENT,
+    Kpis,
+    at_risk_services,
+    filter_deploys,
+    kpi_summary,
+    weekly_trend,
+)
 
 st.set_page_config(page_title="Engineering Metrics", page_icon=":bar_chart:", layout="wide")
 
@@ -78,6 +87,38 @@ show_kpis(kpi_summary(filtered, start, end))
 
 st.subheader("Weekly trend")
 show_trend(weekly_trend(filtered))
+
+st.subheader("At-risk services")
+st.caption(
+    f"Services with a change failure rate above {AT_RISK_THRESHOLD_PERCENT}% and at least "
+    f"{AT_RISK_MIN_DEPLOYS} deploys, using the current service and environment filters. Worst first."
+)
+at_risk = at_risk_services(filtered)
+if at_risk.empty:
+    st.success(
+        f"No service is above {AT_RISK_THRESHOLD_PERCENT}% change failure rate "
+        f"with at least {AT_RISK_MIN_DEPLOYS} deploys in the current view."
+    )
+else:
+    at_risk_display = pd.DataFrame(
+        {
+            "Service": at_risk["service"],
+            "Deploys": at_risk["deploys"],
+            "Failures": at_risk["failures"],
+            "Change failure rate": [format_percent(value) for value in at_risk["change_failure_rate"]],
+            "Median time to restore": [
+                format_hours(None if pd.isna(value) else float(value)) for value in at_risk["time_to_restore_hours"]
+            ],
+        }
+    )
+    st.dataframe(at_risk_display, hide_index=True, width="stretch")
+
+st.download_button(
+    "Download CSV",
+    data=deploys_to_csv(filtered),
+    file_name=export_filename(env, selected_services, service_options, start, end),
+    mime="text/csv",
+)
 
 with st.expander("Deploy log"):
     st.dataframe(filtered.sort_values("deployed_at", ascending=False), width="stretch")
