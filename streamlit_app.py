@@ -8,7 +8,16 @@ import pandas as pd
 import streamlit as st
 
 from data import load_deploys
-from metrics import Kpis, filter_deploys, kpi_summary, weekly_trend
+from metrics import (
+    WEEKDAYS,
+    DeployPatterns,
+    Kpis,
+    deploy_heatmap,
+    deploy_patterns_summary,
+    filter_deploys,
+    kpi_summary,
+    weekly_trend,
+)
 
 st.set_page_config(page_title="Engineering Metrics", page_icon=":bar_chart:", layout="wide")
 
@@ -55,6 +64,41 @@ def show_trend(trend: pd.DataFrame) -> None:
     right.altair_chart(failure_chart, width="stretch")
 
 
+def format_patterns(p: DeployPatterns) -> str:
+    busiest = f"Busiest weekday: {p.busiest_weekday or 'n/a'} ({p.busiest_weekday_deploys} deploys)."
+    if p.riskiest_weekday is None:
+        riskiest = "Highest change failure rate: n/a (no weekday has at least 5 deploys)."
+    else:
+        riskiest = (
+            f"Highest change failure rate: {p.riskiest_weekday} "
+            f"({format_percent(p.riskiest_weekday_failure_rate)})."
+        )
+    return f"{busiest} {riskiest}"
+
+
+def show_deploy_patterns(deploys: pd.DataFrame) -> None:
+    if deploys.empty:
+        st.info("No deploys match the current filters.")
+        return
+    chart = (
+        alt.Chart(deploy_heatmap(deploys))
+        .mark_rect()
+        .encode(
+            x=alt.X("hour:O", title="Hour of day (UTC)"),
+            y=alt.Y("weekday:O", sort=list(WEEKDAYS), title="Weekday"),
+            color=alt.Color("deploys:Q", title="Deploys", scale=alt.Scale(scheme="blues")),
+            tooltip=[
+                alt.Tooltip("weekday:O", title="Weekday"),
+                alt.Tooltip("hour:O", title="Hour (UTC)"),
+                alt.Tooltip("deploys:Q", title="Deploys"),
+            ],
+        )
+        .properties(title="Deploys by weekday and hour", height=280)
+    )
+    st.altair_chart(chart, width="stretch")
+    st.caption(format_patterns(deploy_patterns_summary(deploys)))
+
+
 st.title("Engineering Metrics")
 st.caption("Four DORA metrics over 90 days of sample deploy data.")
 
@@ -78,6 +122,9 @@ show_kpis(kpi_summary(filtered, start, end))
 
 st.subheader("Weekly trend")
 show_trend(weekly_trend(filtered))
+
+st.subheader("Deploy patterns")
+show_deploy_patterns(filtered)
 
 with st.expander("Deploy log"):
     st.dataframe(filtered.sort_values("deployed_at", ascending=False), width="stretch")

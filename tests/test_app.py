@@ -21,6 +21,15 @@ def test_app_shows_the_four_dora_tiles():
     ]
 
 
+def test_app_shows_deploy_patterns():
+    at = run_app()
+    assert len(at.exception) == 0
+    subheaders = [subheader.value for subheader in at.subheader]
+    assert "Deploy patterns" in subheaders
+    assert subheaders.index("Deploy patterns") > subheaders.index("Weekly trend")
+    assert any(caption.value.startswith("Busiest weekday:") for caption in at.caption)
+
+
 def test_service_selector_defaults_to_every_service():
     at = run_app()
     selector = at.multiselect[0]

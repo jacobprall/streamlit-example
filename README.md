@@ -20,8 +20,8 @@ The data is synthetic: about 325 deploys across 6 services over 90 days, in
 
 | File | Role |
 |---|---|
-| [`streamlit_app.py`](streamlit_app.py) | Thin UI: sidebar filters, KPI tiles, weekly trend charts, deploy log |
-| [`metrics.py`](metrics.py) | Pure functions for the metrics and the weekly trend. No Streamlit imports |
+| [`streamlit_app.py`](streamlit_app.py) | Thin UI: sidebar filters, KPI tiles, weekly trend charts, deploy patterns heatmap (weekday × UTC hour), deploy log |
+| [`metrics.py`](metrics.py) | Pure functions for the metrics, the weekly trend and deploy patterns by weekday and hour (`deploy_heatmap`, `deploy_patterns_summary`). No Streamlit imports |
 | [`data.py`](data.py) | Loads and validates the CSV |
 | [`tests/`](tests) | pytest tests for `data.py`, `metrics.py` and an app smoke test |
 
