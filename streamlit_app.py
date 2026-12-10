@@ -1,50 +1,83 @@
+"""Engineering Metrics: a DORA dashboard over a sample deploy history.
+
+This file only wires widgets to ``data.py`` and ``metrics.py``.
+"""
+
 import altair as alt
 import pandas as pd
 import streamlit as st
 
-from spiral import (
-    CHART_HEIGHT,
-    CHART_WIDTH,
-    DEFAULT_POINTS,
-    DEFAULT_TURNS,
-    MAX_POINTS,
-    MAX_TURNS,
-    MIN_POINTS,
-    MIN_TURNS,
-    POINT_COLOR,
-    POINT_OPACITY,
-    spiral_points,
-)
+from data import load_deploys
+from metrics import Kpis, filter_deploys, kpi_summary, weekly_trend
 
-"""
-# Welcome to Streamlit!
-
-Edit `/streamlit_app.py` to customize this app to your heart's desire :heart:
-
-If you have any questions, checkout our [documentation](https://docs.streamlit.io) and [community
-forums](https://discuss.streamlit.io).
-
-In the meantime, below is an example of what you can do with just a few lines of code:
-"""
+st.set_page_config(page_title="Engineering Metrics", page_icon=":bar_chart:", layout="wide")
 
 
-with st.echo(code_location="below"):
-    total_points = st.slider(
-        "Number of points in spiral",
-        MIN_POINTS,
-        MAX_POINTS,
-        DEFAULT_POINTS,
+@st.cache_data
+def get_deploys() -> pd.DataFrame:
+    return load_deploys()
+
+
+def format_hours(value: float | None) -> str:
+    return "n/a" if value is None else f"{value:.1f} h"
+
+
+def format_percent(value: float | None) -> str:
+    return "n/a" if value is None else f"{value:.1%}"
+
+
+def show_kpis(kpis: Kpis) -> None:
+    columns = st.columns(4)
+    columns[0].metric("Deploy frequency", f"{kpis.deploys_per_day:.2f} / day")
+    columns[1].metric("Lead time for changes", format_hours(kpis.lead_time_hours))
+    columns[2].metric("Change failure rate", format_percent(kpis.change_failure_rate))
+    columns[3].metric("Time to restore", format_hours(kpis.time_to_restore_hours))
+
+
+def show_trend(trend: pd.DataFrame) -> None:
+    left, right = st.columns(2)
+    deploys_chart = (
+        alt.Chart(trend)
+        .mark_bar(color="#0068c9", size=22)
+        .encode(x=alt.X("week:T", title="Week"), y=alt.Y("deploys:Q", title="Deploys"))
+        .properties(title="Deploys per week", height=280)
     )
-    num_turns = st.slider(
-        "Number of turns in spiral",
-        MIN_TURNS,
-        MAX_TURNS,
-        DEFAULT_TURNS,
+    failure_chart = (
+        alt.Chart(trend)
+        .mark_line(point=True, color="#d62728")
+        .encode(
+            x=alt.X("week:T", title="Week"),
+            y=alt.Y("change_failure_rate:Q", title="Change failure rate", axis=alt.Axis(format="%")),
+        )
+        .properties(title="Change failure rate per week", height=280)
     )
-    data = spiral_points(total_points, num_turns)
+    left.altair_chart(deploys_chart, width="stretch")
+    right.altair_chart(failure_chart, width="stretch")
 
-    st.altair_chart(
-        alt.Chart(pd.DataFrame(data), height=CHART_HEIGHT, width=CHART_WIDTH)
-        .mark_circle(color=POINT_COLOR, opacity=POINT_OPACITY)
-        .encode(x="x:Q", y="y:Q")
-    )
+
+st.title("Engineering Metrics")
+st.caption("Four DORA metrics over 90 days of sample deploy data.")
+
+all_deploys = get_deploys()
+
+with st.sidebar:
+    st.header("Filters")
+    service_options = sorted(all_deploys["service"].unique())
+    selected_services = st.multiselect("Services", service_options, default=service_options)
+    env = st.selectbox("Environment", sorted(all_deploys["env"].unique()), index=0)
+
+if not selected_services:
+    st.info("Select at least one service in the sidebar.")
+    st.stop()
+
+start = all_deploys["deployed_at"].min().normalize()
+end = all_deploys["deployed_at"].max().normalize() + pd.Timedelta(days=1)
+filtered = filter_deploys(all_deploys, services=selected_services, env=env, start=start, end=end)
+
+show_kpis(kpi_summary(filtered, start, end))
+
+st.subheader("Weekly trend")
+show_trend(weekly_trend(filtered))
+
+with st.expander("Deploy log"):
+    st.dataframe(filtered.sort_values("deployed_at", ascending=False), width="stretch")
