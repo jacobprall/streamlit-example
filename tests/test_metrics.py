@@ -1,7 +1,16 @@
+from datetime import date
+
 import pandas as pd
 import pytest
 
 from metrics import (
+    Kpis,
+    absolute_change,
+    date_window,
+    default_compare_windows,
+    kpi_deltas,
+    relative_change,
+    window_problem,
     change_failure_rate,
     deploy_frequency_per_day,
     filter_deploys,
@@ -129,3 +138,87 @@ def test_weekly_trend_of_nothing_is_an_empty_frame_with_columns():
     trend = weekly_trend(empty)
     assert trend.empty
     assert list(trend.columns) == ["week", "deploys", "change_failure_rate", "lead_time_hours"]
+
+
+def test_kpi_deltas_improvement():
+    baseline = Kpis(deploys_per_day=2.0, lead_time_hours=10.0, change_failure_rate=0.2, time_to_restore_hours=4.0)
+    current = Kpis(deploys_per_day=2.5, lead_time_hours=8.0, change_failure_rate=0.1, time_to_restore_hours=3.0)
+    deltas = kpi_deltas(current, baseline)
+    assert deltas.deploys_per_day == pytest.approx(0.25)
+    assert deltas.lead_time_hours == pytest.approx(-0.2)
+    assert deltas.change_failure_rate == pytest.approx(-0.1)
+    assert deltas.time_to_restore_hours == pytest.approx(-0.25)
+
+
+def test_kpi_deltas_regression_uses_percentage_points_for_failure_rate():
+    baseline = Kpis(deploys_per_day=2.0, lead_time_hours=10.0, change_failure_rate=0.10, time_to_restore_hours=4.0)
+    current = Kpis(deploys_per_day=1.0, lead_time_hours=15.0, change_failure_rate=0.25, time_to_restore_hours=6.0)
+    deltas = kpi_deltas(current, baseline)
+    assert deltas.change_failure_rate == pytest.approx(0.15)
+    assert deltas.deploys_per_day == pytest.approx(-0.5)
+    assert deltas.lead_time_hours == pytest.approx(0.5)
+    assert deltas.time_to_restore_hours == pytest.approx(0.5)
+
+
+def test_zero_baseline():
+    assert relative_change(1.0, 0.0) is None
+    assert absolute_change(0.05, 0.0) == pytest.approx(0.05)
+    baseline = Kpis(deploys_per_day=0.0, lead_time_hours=0.0, change_failure_rate=0.0, time_to_restore_hours=0.0)
+    current = Kpis(deploys_per_day=1.0, lead_time_hours=2.0, change_failure_rate=0.05, time_to_restore_hours=1.0)
+    deltas = kpi_deltas(current, baseline)
+    assert deltas.deploys_per_day is None
+    assert deltas.lead_time_hours is None
+    assert deltas.time_to_restore_hours is None
+    assert deltas.change_failure_rate == pytest.approx(0.05)
+
+
+def test_missing_baseline_or_current_gives_no_delta():
+    full = Kpis(deploys_per_day=1.0, lead_time_hours=2.0, change_failure_rate=0.1, time_to_restore_hours=3.0)
+    missing = Kpis(deploys_per_day=1.0, lead_time_hours=None, change_failure_rate=None, time_to_restore_hours=None)
+    for deltas in (kpi_deltas(full, missing), kpi_deltas(missing, full)):
+        assert deltas.lead_time_hours is None
+        assert deltas.change_failure_rate is None
+        assert deltas.time_to_restore_hours is None
+        assert deltas.deploys_per_day == pytest.approx(0.0)
+    assert relative_change(None, 1.0) is None
+    assert absolute_change(None, 0.1) is None
+
+
+def test_window_with_no_data(week_of_deploys):
+    start, end = ts("2026-12-01"), ts("2026-12-08")
+    empty = filter_deploys(week_of_deploys, start=start, end=end)
+    empty_kpis = kpi_summary(empty, start, end)
+    populated = kpi_summary(week_of_deploys, ts("2026-11-02"), ts("2026-11-09"))
+    deltas = kpi_deltas(empty_kpis, populated)
+    assert empty_kpis.deploys_per_day == 0.0
+    assert deltas.deploys_per_day == pytest.approx(-1.0)
+    assert deltas.lead_time_hours is None
+    assert deltas.change_failure_rate is None
+    assert deltas.time_to_restore_hours is None
+
+
+def test_date_window_is_half_open_utc():
+    assert date_window(date(2026, 11, 2), date(2026, 11, 8)) == (ts("2026-11-02"), ts("2026-11-09"))
+
+
+def test_default_compare_windows():
+    primary, comparison = default_compare_windows(date(2026, 9, 9), date(2026, 12, 7))
+    assert primary == (date(2026, 11, 8), date(2026, 12, 7))
+    assert comparison == (date(2026, 10, 9), date(2026, 11, 7))
+
+
+def test_default_compare_windows_clamps_to_first_day():
+    primary, comparison = default_compare_windows(date(2026, 10, 20), date(2026, 12, 7))
+    assert primary == (date(2026, 11, 8), date(2026, 12, 7))
+    assert comparison == (date(2026, 10, 20), date(2026, 11, 7))
+    primary, _ = default_compare_windows(date(2026, 11, 20), date(2026, 12, 7))
+    assert primary == (date(2026, 11, 20), date(2026, 12, 7))
+
+
+def test_window_problem():
+    primary = (date(2026, 11, 8), date(2026, 12, 7))
+    comparison = (date(2026, 10, 9), date(2026, 11, 7))
+    assert window_problem(primary, comparison) is None
+    assert window_problem((date(2026, 12, 7), date(2026, 11, 8)), comparison)
+    assert window_problem(primary, (date(2026, 11, 7), date(2026, 10, 9)))
+    assert "same" in window_problem(primary, primary)
